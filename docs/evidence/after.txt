@@ -1,0 +1,75 @@
+SyncWave stress test: 100 clients + 10 late joiners, server on :3274
+
+[1] Join storm: host + 99 clients join at the same time
+  PASS  all 99 joins acknowledged ok  (263ms for all)
+  PASS  all clients see identical room state  (1 distinct state(s) across 100 clients)
+  PASS  member list = exactly the 100 connected sockets (no ghosts/duplicates)  (state has 100)
+  PASS  exactly one host, and it is a connected member
+
+[2] Upload a track over HTTP, all 100 clients confirm ready
+  PASS  upload accepted
+  PASS  all track:ready acks ok
+  PASS  all clients see identical room state  (1 distinct state(s) across 100 clients)
+  PASS  member list = exactly the 100 connected sockets (no ghosts/duplicates)  (state has 100)
+  PASS  exactly one host, and it is a connected member
+  PASS  all 100 marked ready
+
+[3] Host presses play: one broadcast to 100 clients
+  PASS  play accepted
+        fan-out latency (loopback): p50=13ms p95=20ms max=21ms
+  PASS  all clients see identical room state  (1 distinct state(s) across 100 clients)
+  PASS  member list = exactly the 100 connected sockets (no ghosts/duplicates)  (state has 100)
+  PASS  exactly one host, and it is a connected member
+  PASS  anchor is ~1s in the future at broadcast time
+
+[4] Every client sends one drift report (diagnostics burst)
+        100 reports -> 100 room:update messages delivered (N^2 = 10000)
+  PASS  all reports reached every client
+  PASS  diagnostics never bump playback.version
+
+[5] Reconnect storm: 40 participants lose network at once, auto-reconnect, re-join
+        drop -> re-joined (loopback): p50=703ms p95=1070ms max=1077ms
+  PASS  no re-join errors
+  PASS  all clients see identical room state  (1 distinct state(s) across 100 clients)
+  PASS  member list = exactly the 100 connected sockets (no ghosts/duplicates)  (state has 100)
+  PASS  exactly one host, and it is a connected member
+  PASS  playback untouched by churn (same version, still playing, same anchor)
+  PASS  all 100 ready again after re-confirming
+
+[6] Host fires 20 seeks back-to-back
+  PASS  all clients see identical room state  (1 distinct state(s) across 100 clients)
+  PASS  member list = exactly the 100 connected sockets (no ghosts/duplicates)  (state has 100)
+  PASS  exactly one host, and it is a connected member
+  PASS  every client ends on the final seek (version +20, position 57s)
+  PASS  no client ever received an older version after a newer one
+
+[7] Host failover: co-host first, then longest-connected
+  PASS  host promoted a co-host
+  PASS  all clients see identical room state  (1 distinct state(s) across 100 clients)
+  PASS  member list = exactly the 100 connected sockets (no ghosts/duplicates)  (state has 100)
+  PASS  exactly one host, and it is a connected member
+  PASS  co-host became host
+  PASS  old host came back as a participant
+  PASS  all clients see identical room state  (1 distinct state(s) across 100 clients)
+  PASS  member list = exactly the 100 connected sockets (no ghosts/duplicates)  (state has 100)
+  PASS  exactly one host, and it is a connected member
+  PASS  no co-host left -> longest-connected member became host
+  PASS  host changes never bumped playback.version
+
+[8] 10 late joiners arrive while playing
+  PASS  every late joiner got the current playing state in its join ack
+  PASS  all clients see identical room state  (1 distinct state(s) across 110 clients)
+  PASS  member list = exactly the 110 connected sockets (no ghosts/duplicates)  (state has 110)
+  PASS  exactly one host, and it is a connected member
+
+[9] 5 rounds of random churn (10 random clients drop per round, host included sometimes)
+  PASS  round 1: converged, 110 members, 1 host, playback untouched
+  PASS  round 2: converged, 110 members, 1 host, playback untouched
+  PASS  round 3: converged, 110 members, 1 host, playback untouched
+  PASS  round 4: converged, 110 members, 1 host, playback untouched
+  PASS  round 5: converged, 110 members, 1 host, playback untouched
+  PASS  no regressions or re-join errors anywhere
+
+Total simulated reconnects: 92  (p50=452ms p95=1002ms max=1077ms, loopback)
+
+49/49 checks passed

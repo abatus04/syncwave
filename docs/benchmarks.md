@@ -4,11 +4,10 @@ Status: **structure only — no real-device measurements have been entered yet.*
 Every numeric field below is marked `TO_BE_MEASURED`. Do not replace them with
 invented numbers; fill them in only after actually running the procedure in
 this document on real devices, using the in-app Benchmark Panel
-(`client/src/benchmark.js` + `BenchmarkPanel.jsx`, a collapsed "Benchmark
-data" section under Sync Diagnostics in the Room view).
+(`client/src/benchmark.js` + `BenchmarkPanel.jsx`, a collapsed "Session benchmark" section under Sync Diagnostics in the Room view).
 
 All drift numbers in this document are **client-reported playback drift** —
-each device's own estimate of `actual position - expected position` in Web
+each device's own estimate of `actual position - expected position - configured calibration offset` in Web
 Audio time, computed locally (see PROJECT_CONTEXT.md's "Synchronization
 algorithm" section). They are *not* an acoustic/physical measurement of when
 sound actually left the speaker. Section 5 below covers the optional acoustic
@@ -47,7 +46,7 @@ for the authoritative source — this table just mirrors it):
   defined as "first audible sound."
 - **Reconnect recovery time** = from the Socket.IO `reconnect` event firing
   to the next successful `toApply` application after that point.
-- **Client-reported drift** = `computeDriftMs` output from
+- **Client-reported drift** = the calibrated result of `computeDriftMs` from
   `client/src/driftMonitor.js`, sampled every 2s while playing
   (`DEFAULT_MEASURE_INTERVAL_MS`). Positive = this device's local clock is
   ahead of the authoritative timeline; negative = behind.

@@ -1,125 +1,79 @@
 # SyncWave
 
-Synchronized multi-device audio playback in the browser. Devices join a room,
-each one downloads and decodes the same track, and a server-authoritative
-timeline tells every device exactly when to play, pause or seek.
+Play a shared queue across browsers. Each device decodes a local copy of the audio and schedules it against the same server clock. A room code connects listeners without an account.
 
-**Stack:** React · Node.js / Express · Socket.IO · Web Audio API
+SyncWave builds on [Pranav13072005/syncwave](https://github.com/Pranav13072005/syncwave/tree/2a061dbc1dc0daefeeec58aebfc68d1f937d3e6b). The original project provides the room protocol, clock estimation, Web Audio scheduler, host controls, queue and stress harness. This project adds restart recovery, adaptive drift correction, batched diagnostics and a responsive room view.
 
-## Features
+![Two local Chrome sessions playing a shared track with live timing diagnostics](docs/room.png)
 
-- **Rooms:** join with a 5-character code or an invite link (`/room/<CODE>`). No accounts are needed.
-- **Synchronized playback:** play, pause and seek are scheduled about 1 s ahead on a shared server timeline.
-- **Clock synchronization:** each device takes 9 RTT samples (Cristian's algorithm), keeps the lowest-RTT half, and uses the median offset.
-- **Drift correction:** each device checks itself every 2 s. Two consecutive readings over 80 ms trigger a local resync, followed by a 5 s cooldown.
-- **Late join and reconnect:** a device recovers at the *current* playback position, never from a stale snapshot.
-- **Queue:** the next track is preloaded, and track changes never wait for a slow device.
-- **Roles:** a host, co-hosts and participants. Permissions are enforced on the server, and host failover is deterministic.
-- **Per-device settings:** output-latency calibration and volume.
+## What changed
 
-## How it works
+| Problem | Implementation | Evidence |
+| --- | --- | --- |
+| Every drift report triggered a full broadcast | [Coalesce clock and drift reports](server/diagnosticsBatch.js) in fixed 100 ms windows per room. Play, seek, pause and role changes still go out immediately. | [100-client comparison](docs/results.md) recorded 10,000 → 100 delivered updates for one burst. |
+| A server restart discarded the queue | [Checkpoint room metadata](server/checkpoints.js) to Redis every second. Restore the timeline and rebuild timers before listening. | [Forced restart test](server/scripts/restart.test.js) restores playback, queued audio and control. |
+| Moderate drift restarted the source | [Temporarily adjust playback rate](client/src/playbackEngine.js) for five seconds, then return to normal on the audio clock. | [Timing and automation tests](client/test/rateCorrection.test.mjs) cover both drift directions, stale tracks and fallback. |
+
+## Run locally
+
+Use Node.js 24 and npm. Run the following from the repository root.
+
+```sh
+npm ci --prefix server
+npm ci --prefix client
+npm start --prefix server
+```
+
+In a second terminal, run `npm run dev --prefix client` and open [localhost:5173](http://localhost:5173). Create a room, open its invite link in another tab and join. Select **Enable Audio** in each tab. Upload `server/public/audio/test-tone.wav` from the host, wait for both devices to show **READY** and press **Play**. Upload a second file to queue it.
+
+For a trusted LAN, run `npm run dev --prefix client -- --host` and use the network URL printed by Vite. Phones may suspend audio when backgrounded. Each device has its own volume and latency offset. The host and co-hosts can control playback. Only the primary host can delegate control.
+
+### Optional Redis recovery
+
+Use a local Redis instance, for example `docker run --rm -p 127.0.0.1:6379:6379 redis:7-alpine`. Set `REDIS_URL=redis://127.0.0.1:6379` in the server environment before starting Node. In PowerShell use `$env:REDIS_URL='redis://127.0.0.1:6379'`. Without this variable, rooms stay in memory.
+
+1. Create a room, upload two tracks, play and wait for at least one checkpoint.
+2. Restart only the Node server with the same Redis key and uploads directory.
+3. Leave the tabs open to reconnect, or join with the same code within 30 seconds of restoration. The first returning socket becomes host.
+
+Each server needs a unique `SYNCWAVE_REDIS_KEY` (default `syncwave:v1:rooms`). The snapshot expires after five minutes without refresh. A crash can lose changes since the last successful checkpoint. A Redis outage can extend this interval. When configured, the server waits for Redis at startup. An outage during playback leaves the live rooms in memory while the Redis client reconnects.
+
+## How playback works
 
 ```mermaid
 flowchart LR
-    H[Host browser] <-->|Socket.IO| S["Node.js / Express<br/>authoritative server"]
-    P1[Participant browser] <-->|Socket.IO| S
-    P2[Participant browser] <-->|Socket.IO| S
-    S --- ST["Room, queue and playback state<br/>(in memory)"]
-    H -->|HTTP POST /api/upload| S
+  A[Host] -->|Upload with one-use token| E[Express]
+  E --> F[(Local audio files)]
+  F -->|HTTP download| B[Browser audio buffers]
+  A <-->|Socket.IO commands| S[Room manager]
+  S -->|Timeline and queue| B
+  B -->|Clock and drift reports| D[100 ms batch per room]
+  D -->|Latest room state| B
+  S <-->|Optional checkpoints| R[(Redis)]
 ```
 
-- **Transport:** all control messages travel over Socket.IO. Audio files use plain HTTP: the host uploads with `POST /api/upload`, and each device downloads the file from `/uploads/`.
-- **Clock sync:** `offset = serverTime + RTT/2 − receiveTime`. Taking the median of the fastest samples filters out congestion and retransmission delays.
-- **Scheduling:** every playback command carries a future `anchorServerTime`. Each device converts it to its own clock with its offset and schedules `AudioBufferSourceNode.start(when, offset)` on the `AudioContext` clock. It never plays "now".
-- **Canonical position:** `positionSec + (now − anchorServerTime)`, clamped to `[0, duration]`. The server and every client compute it the same way.
-- **State and versioning:** the server broadcasts the full room state after each change. Every playback change increments a monotonic `version`, so clients, and the server's own end-of-track timer, ignore anything stale or duplicated.
-- **Recovery:** a joining or reconnecting device stays silent until four conditions hold: it has joined the room, it has the latest state, the track is decoded, and its clock is synced. It then schedules from the current position.
-- **Track transitions:** each device stops the old track at the transition time even if it hasn't loaded the next one. A device that isn't ready catches up silently and joins at the current position.
-- **Uploads:** the host requests a random upload token over the socket. The token is valid for 30 s and works once. The server re-checks the uploader's role when the token is used, then Multer streams the file to disk (`.mp3` / `.wav`, 25 MB limit).
+Clients sample nine round trips, keep the faster half and use the median clock offset. The server schedules commands about one second ahead. While playing, each client derives the expected position from the anchor and elapsed time. Playback versions reject stale commands. A returning client reuses decoded audio when possible, re-confirms readiness and schedules from the latest timeline once its clock is synced.
 
-```mermaid
-sequenceDiagram
-    participant Host
-    participant Server
-    participant A as Client A
-    participant B as Client B
-    Host->>Server: playback:play
-    Server->>Server: anchorServerTime = now + 1 s, version++
-    Server-->>A: room:update
-    Server-->>B: room:update
-    A->>A: convert to local AudioContext time, start(when)
-    B->>B: convert to local AudioContext time, start(when)
+Every two seconds the client compares the expected position with its Web Audio position, allowing for the configured speaker offset. Two consecutive samples at least 80 ms off trigger correction. For a 100 ms lead the source runs at 0.98× for five seconds. For a 100 ms lag it runs at 1.02×. Errors above 200 ms or tracks too close to completion use a scheduled seek. Changing rate can shift pitch. The five-second cooldown limits repeated interventions.
+
+## Verify
+
+Run after installing both dependency sets. The test runner starts a separate loopback server with temporary uploads.
+
+```sh
+npm run verify --prefix server
+npm run build --prefix client
+npm run stress --prefix server -- 100 10
 ```
 
-## Project structure
+For the forced restart test, set `TEST_REDIS_URL` to a test Redis instance and run `npm run test:restart --prefix server`. It uses an isolated random key. [GitHub Actions](.github/workflows/test.yml) defines the same checks.
 
-```
-server/
-  index.js            Express + Socket.IO entry point
-  roomManager.js      In-memory room, queue, role and playback state
-  *Handlers.js        Socket event handlers (room, track, playback, queue, role, clock, drift)
-  uploadRoute.js      Token-gated upload endpoint (Multer)
-  scripts/stress.js   Multi-client stress test
-client/src/
-  clockSync.js        RTT sampling and offset estimation
-  playbackEngine.js   Web Audio scheduling
-  driftMonitor.js     Drift measurement and correction policy
-  recoveryState.js    Late-join and reconnect recovery
-  components/         React UI (Room, controls, queue, diagnostics)
-docs/                 Benchmark procedure and metrics
-```
+See [local results and raw logs](docs/results.md) and the [physical-device measurement procedure](docs/benchmarks.md).
 
-## Getting started
+## Limits
 
-Requires Node.js 18 or later.
-
-```bash
-# Terminal 1: backend on :3001
-cd server && npm install && npm start
-
-# Terminal 2: frontend on :5173 (proxies /socket.io, /api and /uploads to :3001)
-cd client && npm install && npm run dev
-```
-
-Open `http://localhost:5173`.
-
-**Testing on other devices on the same network:** start the frontend with `npm run dev -- --host` and open the `Network:` URL that Vite prints. Networks with client isolation, such as many guest Wi-Fi networks, block device-to-device traffic.
-
-| Variable | Where | Default | Purpose |
-|---|---|---|---|
-| `PORT` | server | `3001` | Server port |
-| `UPLOAD_MAX_FILE_SIZE_MB` | server | `25` | Maximum upload size |
-| `VITE_SERVER_URL` | client | `http://localhost:3001` | Backend targeted by the dev proxy |
-| `SYNCWAVE_SERVER_URL` | tests | `http://localhost:3001` | Backend used by the integration tests |
-
-## Testing
-
-```bash
-cd server && npm test   # 110 tests (integration tests need the server running on :3001)
-cd client && npm test   # 79 tests
-```
-
-**Stress test:** `npm run stress -- [clients] [lateJoiners]` in `server/`. It starts its own server instance and connects real Socket.IO clients that behave like the app: they join, confirm the track is ready, and rejoin automatically after a dropped connection. It covers:
-
-- join storms
-- a reconnect storm (40% of clients dropped at once)
-- 20 back-to-back seeks
-- two host failovers (co-host first, then the longest-connected member)
-- late joiners during playback
-- random churn
-
-It checks invariants: every client sees identical state, there are no ghost members, there is exactly one host, and versions never go backwards. All 48 checks pass with both 60 and 100 clients. All clients ran on one machine, so its timing figures are not real-network measurements.
-
-## Benchmarks
-
-The procedure for measuring real-device drift and recovery time, using the in-app Benchmark panel, is in [`docs/benchmarks.md`](docs/benchmarks.md). No results have been recorded yet. Drift is reported by each client from Web Audio timing. It is not an acoustic measurement.
-
-## Limitations
-
-- **Single process, in-memory state:** a restart loses all rooms. Scaling out would need shared state, for example the Socket.IO Redis adapter with sticky sessions.
-- **Local file storage:** uploads go to the server's disk, with no object storage or CDN.
-- **Diagnostics traffic grows with N²:** every client's report is re-broadcast to the whole room.
-- **Hard re-seek:** drift correction restarts playback at the right position instead of adjusting the playback rate, which can make a small audible jump.
-- **Output latency isn't measured automatically:** speaker and especially Bluetooth delay need the manual calibration slider.
-- **Background tabs:** mobile browsers may suspend Web Audio when the tab is in the background.
-- **No gapless playback:** there is a short scheduling gap between tracks.
+- Single Node writer per snapshot key. Restart recovery does not coordinate concurrent servers.
+- Audio files stay on disk under `server/uploads` or `SYNCWAVE_UPLOAD_DIR`. A room with missing media is skipped. Old files may need cleanup after a prolonged outage.
+- Socket IDs, readiness, roles and upload tokens are transient. Anyone with the room code can join. Use this demo on trusted networks.
+- Diagnostics send the full state once per active window. Large rooms still have large payloads. The benchmark counts messages, and timing estimates describe the browser audio clock. Physical speaker alignment requires a separate measurement.
+- Defaults are port 3001, a 25 MB upload limit and MP3/WAV files. Override with `PORT`, `UPLOAD_MAX_FILE_SIZE_MB` and the client proxy's `VITE_SERVER_URL` as needed.
