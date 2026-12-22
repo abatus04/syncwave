@@ -157,7 +157,7 @@ function expectedHostAfterLeaving(state, leavingId) {
 }
 
 async function startServer() {
-  const child = spawn(process.execPath, ['index.js'], { cwd: SERVER_DIR, env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['index.js'], { cwd: SERVER_DIR, env: { ...process.env, REDIS_URL: '', PORT: String(PORT) }, stdio: 'ignore' });
   for (let i = 0; i < 100; i++) {
     try {
       await fetch(BASE);

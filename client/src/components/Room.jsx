@@ -153,7 +153,17 @@ export default function Room({ initialState, onLeave }) {
         // (clockSynced etc.) was just reset, so even a version-identical
         // playback snapshot must be re-evaluated against fresh prerequisites.
         lastSeenPlaybackVersionRef.current = ack.state.playback?.version ?? -1;
-        recoveryStateRef.current = receivePlaybackState(recoveryStateRef.current, ack.state.playback);
+        // Disconnect stopped our source, so even an unchanged version needs
+        // scheduling again. The server also knows nothing of this new socket.
+        recoveryStateRef.current = receivePlaybackState(createInitialRecoveryState(), ack.state.playback);
+        const decoded = bufferRef.current;
+        if (decoded.buffer && decoded.version === ack.state.track?.version) {
+          socket.emit('track:ready', { version: decoded.version, durationSec: decoded.buffer.duration });
+        }
+        const next = nextBufferRef.current;
+        if (next.buffer && next.trackId === ack.state.queue?.[0]?.trackId) {
+          socket.emit('queue:trackReady', { trackId: next.trackId, durationSec: next.buffer.duration });
+        }
         setRoomJoined(true);
         setHasLatestState(true);
       });

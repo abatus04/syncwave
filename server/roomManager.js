@@ -1,5 +1,4 @@
-// In-memory room store. No database - rooms live only for the process
-// lifetime, per MVP scope (no persistence required).
+// Live room state. Optional Redis checkpoints contain only restart-safe data.
 const uploadTokens = require('./uploadTokens');
 
 const rooms = new Map(); // roomCode -> { code, hostId, clients, track, queue, readyDevices, nextReadyDevices, playback, emptyingTimer, playbackEndTimer, trackIdCounter } - see toPublicState() for the exact shape sent to clients
@@ -174,7 +173,7 @@ function transferPrimaryHost(roomCode, targetSocketId, requestingSocketId) {
 // Starts (or no-ops if already running) the grace-period cleanup timer for
 // an empty room. unref()'d so a live server process can still exit cleanly
 // and so test runs don't hang waiting on it.
-function scheduleRoomCleanup(room) {
+function scheduleRoomCleanup(room, delayMs = ROOM_CLEANUP_GRACE_MS) {
   if (room.emptyingTimer) return;
   const timer = setTimeout(() => {
     room.emptyingTimer = null;
@@ -188,7 +187,8 @@ function scheduleRoomCleanup(room) {
       uploadTokens.purgeRoom(room.code);
       roomDeletedListener?.(room);
     }
-  }, ROOM_CLEANUP_GRACE_MS);
+  }, delayMs);
+  room.cleanupAt = Date.now() + delayMs;
   timer.unref?.();
   room.emptyingTimer = timer;
 }
@@ -624,7 +624,48 @@ function toPublicState(room) {
   };
 }
 
+// Never persist socket IDs, roles, readiness, upload tokens or timers.
+function snapshotRooms() {
+  return Array.from(rooms.values(), (room) => ({
+    code: room.code, track: room.track, queue: room.queue,
+    playback: room.playback, trackIdCounter: room.trackIdCounter,
+    cleanupAt: room.emptyingTimer ? room.cleanupAt : null,
+  }));
+}
+
+function restoreRoom(data, fileExists) {
+  if (!data || typeof data.code !== 'string' || !/^[A-HJ-NP-Z2-9]{5}$/.test(data.code)
+      || rooms.has(data.code) || !Array.isArray(data.queue)) return false;
+  const { code, track, queue, playback, trackIdCounter, cleanupAt } = data;
+  const validId = (n) => Number.isSafeInteger(n) && n > 0;
+  if (!Number.isSafeInteger(trackIdCounter) || trackIdCounter < 0
+      || (cleanupAt != null && (!Number.isFinite(cleanupAt) || cleanupAt <= Date.now()))
+      || !['paused', 'playing'].includes(playback?.status)
+      || !Number.isSafeInteger(playback.version) || playback.version < 0
+      || !Number.isFinite(playback.positionSec) || playback.positionSec < 0
+      || (playback.status === 'playing' && (!track || !Number.isFinite(playback.anchorServerTime)))
+      || (track ? !validId(track.version) || playback.trackVersion !== track.version
+                : track !== null || queue.length || playback.trackVersion !== null)) return false;
+  const files = track ? [track, ...queue] : [];
+  if (files.some(f => !validId(f?.trackId) || f.trackId > trackIdCounter
+      || typeof f.storedFilename !== 'string' || !/^\d+-[a-z0-9]{1,6}\.(wav|mp3)$/.test(f.storedFilename)
+      || f.url !== '/uploads/' + f.storedFilename || !fileExists(f.storedFilename))) return false;
+
+  const room = {
+    code, track, queue, trackIdCounter, playback, hostId: null,
+    clients: new Map(), coHostIds: new Set(), readyDevices: new Set(),
+    nextReadyDevices: new Set(), emptyingTimer: null, playbackEndTimer: null,
+  };
+  rooms.set(code, room);
+  scheduleRoomCleanup(room, cleanupAt == null ? ROOM_CLEANUP_GRACE_MS
+    : Math.max(0, Math.min(ROOM_CLEANUP_GRACE_MS, cleanupAt - Date.now())));
+  scheduleEndTimer(room);
+  return true;
+}
+
 module.exports = {
+  snapshotRooms,
+  restoreRoom,
   createRoom,
   joinRoom,
   leaveRoom,

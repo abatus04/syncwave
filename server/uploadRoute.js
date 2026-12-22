@@ -8,7 +8,7 @@ const express = require('express');
 const roomManager = require('./roomManager');
 const uploadTokens = require('./uploadTokens');
 
-const UPLOAD_DIR = path.join(__dirname, 'uploads');
+const UPLOAD_DIR = process.env.SYNCWAVE_UPLOAD_DIR || path.join(__dirname, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // Phase 7 production-config cleanup: overridable via UPLOAD_MAX_FILE_SIZE_MB

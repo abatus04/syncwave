@@ -88,14 +88,23 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => {
+const { startCheckpoints } = require('./checkpoints');
+startCheckpoints(process.env.REDIS_URL,
+  name => fs.existsSync(path.join(UPLOAD_DIR, name)), process.env.SYNCWAVE_REDIS_KEY)
+  .then(() => server.listen(PORT, process.env.SYNCWAVE_HOST, onListening))
+  .catch(err => {
+    console.error('Cannot load room checkpoint:', err.name);
+    process.exit(1);
+  });
+
+function onListening() {
   const nets = os.networkInterfaces();
   const lanAddrs = Object.values(nets)
     .flat()
     .filter((n) => n.family === 'IPv4' && !n.internal)
     .map((n) => n.address);
 
-  console.log(`SyncWave Phase 0 PoC server listening on port ${PORT}`);
+  console.log(`SyncWave listening on port ${server.address().port}`);
   console.log(`  Local:   http://localhost:${PORT}`);
   lanAddrs.forEach((addr) => console.log(`  Network: http://${addr}:${PORT}  (use this on a second device)`));
-});
+}

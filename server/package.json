@@ -7,13 +7,16 @@
   "scripts": {
     "start": "node index.js",
     "generate-tone": "node scripts/generate-tone.js",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
+    "test:restart": "node --test scripts/restart.test.js",
+    "verify": "node scripts/verify.js",
     "stress": "node scripts/stress.js",
-    "test:unit":"node --test test/roomManager.playback.test.js"
+    "test:unit": "node --test test/roomManager.playback.test.js"
   },
   "dependencies": {
     "express": "^4.19.2",
     "multer": "^2.2.0",
+    "redis": "^5.12.5",
     "socket.io": "^4.7.5"
   },
   "devDependencies": {
