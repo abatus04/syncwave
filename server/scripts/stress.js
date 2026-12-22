@@ -238,13 +238,16 @@ async function startServer() {
     check('play', 'anchor is ~1s in the future at broadcast time', sPlay.playback.anchorServerTime - tPlay >= 900);
     const playingVersion = sPlay.playback.version;
 
-    // ---------- 4. diagnostics burst (shows the N^2 cost) ----------
+    // ---------- 4. diagnostics burst (compare against unbatched fan-out) ----------
     console.log(`\n[4] Every client sends one drift report (diagnostics burst)`);
     const u0 = all.reduce((n, c) => n + c.updates, 0);
     await Promise.all(all.map((c, i) => emitAck(c.socket, 'playback:driftReport', { driftMs: (i % 7) - 3, correctionCount: 0 })));
     await settle(all);
     const burst = all.reduce((n, c) => n + c.updates, 0) - u0;
     console.log(`        ${N} reports -> ${burst} room:update messages delivered (N^2 = ${N * N})`);
+    const expected = new Map(all.map((c, i) => [c.socket.id, (i % 7) - 3]));
+    check('diagnostics', 'all reports reached every client', all.every((c) =>
+      c.last.clients.length === N && c.last.clients.every((d) => d.driftMs === expected.get(d.id))));
     check('diagnostics', 'diagnostics never bump playback.version', all.every((c) => c.last.playback.version === playingVersion));
 
     // ---------- 5. reconnect storm ----------

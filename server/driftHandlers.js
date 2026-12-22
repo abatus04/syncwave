@@ -1,7 +1,4 @@
-// Handles clients reporting their own periodic drift measurement
-// (client/src/driftMonitor.js). Mirrors clockHandlers.js exactly - stores
-// the client-computed result for diagnostics and re-broadcasts room state.
-// Never used to derive authoritative playback state.
+const { scheduleDiagnostics } = require('./diagnosticsBatch');
 const roomManager = require('./roomManager');
 
 function registerDriftHandlers(io, socket) {
@@ -10,9 +7,7 @@ function registerDriftHandlers(io, socket) {
       driftMs: typeof driftMs === 'number' ? driftMs : null,
       correctionCount: typeof correctionCount === 'number' ? correctionCount : 0,
     });
-    if (room) {
-      io.to(room.code).emit('room:update', roomManager.toPublicState(room));
-    }
+    if (room) scheduleDiagnostics(io, room);
     ack?.({ ok: !!room });
   });
 }

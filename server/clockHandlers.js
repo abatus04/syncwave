@@ -1,7 +1,4 @@
-// Handles clients reporting the result of their own robust clock-offset
-// estimate (client/src/clockSync.js). The `clock:ping` primitive itself is
-// registered in index.js (unchanged since Phase 0) - this file only stores
-// the client-computed result for diagnostics and re-broadcasts room state.
+const { scheduleDiagnostics } = require('./diagnosticsBatch');
 const roomManager = require('./roomManager');
 
 function registerClockHandlers(io, socket) {
@@ -11,9 +8,7 @@ function registerClockHandlers(io, socket) {
       offsetMs: typeof offsetMs === 'number' ? offsetMs : null,
       status: status || 'unsynced',
     });
-    if (room) {
-      io.to(room.code).emit('room:update', roomManager.toPublicState(room));
-    }
+    if (room) scheduleDiagnostics(io, room);
     ack?.({ ok: !!room });
   });
 }
