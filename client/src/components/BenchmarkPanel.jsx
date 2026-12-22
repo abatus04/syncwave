@@ -50,7 +50,7 @@ export default function BenchmarkPanel({ rttMs }) {
 
   return (
     <details className="benchmark-panel">
-      <summary>Benchmark data (for docs/benchmarks.md)</summary>
+      <summary>Session benchmark</summary>
       <dl className="diagnostics-grid">
         <dt>Drift samples</dt>
         <dd>{summary.count}</dd>

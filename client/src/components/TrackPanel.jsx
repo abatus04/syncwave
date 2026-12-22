@@ -68,7 +68,7 @@ export default function TrackPanel({ isHost, track }) {
             accept=".mp3,.wav,audio/mpeg,audio/wav"
             onChange={handleFileChange}
             disabled={uploading}
-            hidden
+            className="file-picker"
           />
         </label>
       )}

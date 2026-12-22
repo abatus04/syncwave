@@ -64,6 +64,7 @@ export default function PlaybackControls({ isHost, playback, trackDurationSec })
         {trackDurationSec != null && ` / ${trackDurationSec.toFixed(1)}s`}
       </p>
 
+      <progress aria-label="Track progress" value={displayPosition} max={trackDurationSec || 1} />
       {isHost ? (
         <div className="playback-controls">
           <button onClick={() => send('playback:play', {})}>Play</button>
@@ -72,7 +73,7 @@ export default function PlaybackControls({ isHost, playback, trackDurationSec })
             type="number"
             min="0"
             step="0.1"
-            placeholder="Seek to (s)"
+            aria-label="Seek position in seconds" placeholder="Seek to (s)"
             value={seekValue}
             onChange={(e) => setSeekValue(e.target.value)}
           />

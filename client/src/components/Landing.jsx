@@ -41,8 +41,8 @@ export default function Landing({ onRoomJoined, initialRoomCode = '' }) {
 
   return (
     <div className="landing">
-      <h1>SyncWave</h1>
-      <p className="subtitle">Synchronized audio playback across devices</p>
+      <h1 className="brand"><img src="/favicon.svg" alt="" />SyncWave</h1>
+      <p className="subtitle">Play one track across multiple devices. Create a room or enter a five-character code to join.</p>
 
       <label className="field">
         Device / display name
@@ -57,6 +57,7 @@ export default function Landing({ onRoomJoined, initialRoomCode = '' }) {
       <div className="landing-actions">
         <form onSubmit={handleCreate} className="landing-card">
           <h2>Host a room</h2>
+          <p>Upload an MP3 or WAV and invite your listeners.</p>
           <button type="submit" disabled={busy}>Create Room</button>
         </form>
 
@@ -66,7 +67,7 @@ export default function Landing({ onRoomJoined, initialRoomCode = '' }) {
           <input
             value={joinCode}
             onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            placeholder="ROOM CODE"
+            aria-label="Room code" placeholder="Room code"
             maxLength={5}
           />
           <button type="submit" disabled={busy}>Join Room</button>

@@ -481,6 +481,7 @@ export default function Room({ initialState, onLeave }) {
   return (
     <div className="room">
       <header className="room-header">
+        <div className="brand"><img src="/favicon.svg" alt="" />SyncWave</div>
         <div>
           <span className="conn-dot" data-connected={connected} />
           {connected ? 'Connected' : 'Disconnected'}
@@ -489,14 +490,18 @@ export default function Room({ initialState, onLeave }) {
         <button onClick={handleLeave}>Leave Room</button>
       </header>
 
+      <div className="room-title">
       <h1>
         Room <span className="room-code">{state.roomCode}</span>
       </h1>
       <InvitePanel roomCode={state.roomCode} />
+      </div>
       {!state.hostId && <p className="warning">No host in this room right now.</p>}
       {isHost && <p className="host-tag">You are the primary host.</p>}
       {isCoHost && <p className="host-tag">You are a co-host.</p>}
 
+      <div className="studio">
+      <main>
       <div className="ready-panel">
         <h2>Audio</h2>
         {!audioEnabled ? (
@@ -524,6 +529,7 @@ export default function Room({ initialState, onLeave }) {
 
       <QueuePanel isHost={canControl} queue={state.queue || []} clients={state.clients} />
 
+      <section className="devices">
       <h2>Connected devices ({state.clients.length})</h2>
       <DeviceList
         clients={state.clients}
@@ -534,11 +540,16 @@ export default function Room({ initialState, onLeave }) {
         onTransfer={(id) => handleRoleAction('room:transferHost', id)}
       />
 
+      </section>
+      </main>
+      <aside>
       <Diagnostics lastCorrection={lastCorrection} driftMs={driftMs} correctionCount={correctionCount} />
 
       <BenchmarkPanel rttMs={myClient?.rtt ?? null} />
 
       <LocalSettings audioEnabled={audioEnabled} />
+      </aside>
+      </div>
     </div>
   );
 }
