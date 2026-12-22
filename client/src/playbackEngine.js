@@ -111,7 +111,34 @@ export function isNewerPlaybackVersion(incomingVersion, lastAppliedVersion) {
 // currently scheduled/playing (e.g. paused, or never started).
 export function computeActualPosition(anchor, audioContextCurrentTime) {
   if (!anchor) return null;
-  return anchor.bufferOffsetSec + Math.max(0, audioContextCurrentTime - anchor.audioContextTime);
+  const elapsed = Math.max(0, audioContextCurrentTime - anchor.audioContextTime);
+  // Integrate only the time spent at the temporary rate. The AudioParam
+  // goes back to 1 automatically even when the tab's JS timers are throttled.
+  const adjusted = Math.min(elapsed, anchor.rateDurationSec ?? 0);
+  return anchor.bufferOffsetSec + elapsed + adjusted * ((anchor.rate ?? 1) - 1);
+}
+
+// Positive drift means this browser is ahead. Correct up to 200 ms
+// over five seconds at 0.96–1.04x. Larger errors need a fresh seek.
+export function ratePlan(driftMs) {
+  if (!Number.isFinite(driftMs) || !driftMs || Math.abs(driftMs) > 200) return null;
+  const rateDurationSec = 5;
+  return { rate: 1 - driftMs / (1000 * rateDurationSec), rateDurationSec };
+}
+
+export function tryRateCorrection(driftMs, trackVersion) {
+  const plan = ratePlan(driftMs);
+  if (!plan || !currentSource || currentTrackVersion !== trackVersion) return false;
+  const now = getAudioContext().currentTime;
+  if (now < currentAnchor.audioContextTime) return false;
+  const position = computeActualPosition(currentAnchor, now);
+  if (currentSource.buffer.duration - position <= plan.rate * plan.rateDurationSec) return false;
+  const param = currentSource.playbackRate;
+  param.cancelScheduledValues(now);
+  param.setValueAtTime(plan.rate, now);
+  param.setValueAtTime(1, now + plan.rateDurationSec);
+  currentAnchor = { audioContextTime: now, bufferOffsetSec: position, ...plan };
+  return true;
 }
 
 // Live wrapper around computeActualPosition using the engine's real anchor/AudioContext.

@@ -9,7 +9,7 @@ const STATUS_LABELS = {
   failed: 'Sync failed',
 };
 
-export default function Diagnostics({ driftMs = null, correctionCount = 0 }) {
+export default function Diagnostics({ lastCorrection, driftMs = null, correctionCount = 0 }) {
   const [status, setStatus] = useState('idle');
   const [rttMs, setRttMs] = useState(null);
   const [offsetMs, setOffsetMs] = useState(null);
@@ -76,6 +76,8 @@ export default function Diagnostics({ driftMs = null, correctionCount = 0 }) {
         <dd>{driftMs !== null ? `${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(0)} ms` : '—'}</dd>
         <dt>Corrections</dt>
         <dd>{correctionCount}</dd>
+        <dt>Last correction</dt>
+        <dd>{lastCorrection ?? '—'}</dd>
       </dl>
       <button onClick={sync} disabled={status === 'syncing'}>
         Re-sync

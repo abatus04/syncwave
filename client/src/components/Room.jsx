@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { socket } from '../socket';
 import { unlockAudioContext, decodeTrackFromUrl } from '../audioEngine';
-import { schedulePlay, schedulePause, resetPlaybackEngine, getActualPositionSec, getCurrentTrackVersion } from '../playbackEngine';
+import { tryRateCorrection, getCalibrationOffsetMs, schedulePlay, schedulePause, resetPlaybackEngine, getActualPositionSec, getCurrentTrackVersion } from '../playbackEngine';
 import { getClockOffsetMs, getLastSyncStatus, onClockSyncResult } from '../clockSync';
 import { arePrerequisitesMet, createInitialRecoveryState, receivePlaybackState, tryConsumePending } from '../recoveryState';
 import {
@@ -42,6 +42,7 @@ export default function Room({ initialState, onLeave }) {
   const [retryTick, setRetryTick] = useState(0);
   const [decodedVersion, setDecodedVersion] = useState(null); // triggers a re-check when decode catches up to a pending command
   const [driftMs, setDriftMs] = useState(null);
+  const [lastCorrection, setLastCorrection] = useState(null);
   const [correctionCount, setCorrectionCount] = useState(0);
 
   // Phase 6 recovery prerequisites. All four must hold before any
@@ -387,6 +388,7 @@ export default function Room({ initialState, onLeave }) {
       driftTrackVersionRef.current = pb.trackVersion;
       driftStateRef.current = createInitialDriftState();
       setCorrectionCount(0);
+      setLastCorrection(null);
     }
 
     const intervalId = setInterval(() => {
@@ -401,7 +403,8 @@ export default function Room({ initialState, onLeave }) {
       const nowServerMs = Date.now() + offsetMs;
       const durationSec = state.track?.durationSec ?? null;
       const expectedPositionSec = computeExpectedPositionSec(pb, nowServerMs, durationSec);
-      const drift = computeDriftMs(actualPositionSec, expectedPositionSec);
+      // An intentional speaker-latency lead must not be corrected away.
+      const drift = computeDriftMs(actualPositionSec, expectedPositionSec) - getCalibrationOffsetMs();
       setDriftMs(drift);
       recordDriftSampleGlobal(drift); // Phase 7 benchmark facility - raw sample, never fabricated
 
@@ -413,6 +416,11 @@ export default function Room({ initialState, onLeave }) {
       socket.emit('playback:driftReport', { driftMs: drift, correctionCount: nextState.correctionCount });
 
       if (nextState.didCorrect) {
+        if (tryRateCorrection(drift, pb.trackVersion)) {
+          setLastCorrection('Rate adjustment');
+          return;
+        }
+        setLastCorrection('Re-seek');
         const correctionAnchorServerTime = nowServerMs + DEFAULT_CORRECTION_LEAD_MS;
         const correctedPositionSec = computeExpectedPositionSec(pb, correctionAnchorServerTime, durationSec);
         schedulePlay(decoded.buffer, correctedPositionSec, correctionAnchorServerTime, offsetMs, pb.trackVersion);
@@ -516,7 +524,7 @@ export default function Room({ initialState, onLeave }) {
         onTransfer={(id) => handleRoleAction('room:transferHost', id)}
       />
 
-      <Diagnostics driftMs={driftMs} correctionCount={correctionCount} />
+      <Diagnostics lastCorrection={lastCorrection} driftMs={driftMs} correctionCount={correctionCount} />
 
       <BenchmarkPanel rttMs={myClient?.rtt ?? null} />
 
